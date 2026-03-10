@@ -1,0 +1,332 @@
+
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local RunService = game:GetService("RunService")
+local TeleportService = game:GetService("TeleportService")
+local HttpService = game:GetService("HttpService")
+
+local playerWhitelist = {}
+local ATTACK_DELAY = 0.05
+_G.AutoFastPunch = true
+local AUTO_HOP_DELAY = 50
+local placeId = game.PlaceId
+local coords = Vector3.new(-37.1, 7.52, 1919)
+
+local function getHands()
+	local char = LocalPlayer.Character
+	if not char then return nil, nil end
+	local right = char:FindFirstChild("RightHand") or char:FindFirstChild("Right Arm")
+	local left  = char:FindFirstChild("LeftHand")  or char:FindFirstChild("Left Arm")
+	return left, right
+end
+
+task.spawn(function()
+	while _G.AutoFastPunch do
+		local punch = LocalPlayer.Backpack and LocalPlayer.Backpack:FindFirstChild("Punch")
+		if punch and LocalPlayer.Character then
+			punch.Parent = LocalPlayer.Character
+			if punch:FindFirstChild("attackTime") then
+				punch.attackTime.Value = 0
+			end
+		end
+		task.wait(0.1)
+	end
+	local ch = LocalPlayer.Character
+	if ch then
+		local p = ch:FindFirstChild("Punch")
+		if p then p.Parent = LocalPlayer.Backpack end
+	end
+end)
+
+task.spawn(function()
+	while _G.AutoFastPunch do
+		if LocalPlayer:FindFirstChild("muscleEvent") then
+			pcall(function()
+				LocalPlayer.muscleEvent:FireServer("punch", "rightHand")
+				LocalPlayer.muscleEvent:FireServer("punch", "leftHand")
+			end)
+		end
+		local ch = LocalPlayer.Character
+		if ch then
+			local p = ch:FindFirstChild("Punch")
+			if p then
+				pcall(function() p:Activate() end)
+			end
+		end
+		task.wait(0.05)
+	end
+end)
+
+task.spawn(function()
+	while _G.AutoFastPunch do
+		local leftHand, rightHand = getHands()
+		if leftHand and rightHand and LocalPlayer.Character then
+			for _, target in ipairs(Players:GetPlayers()) do
+				if target ~= LocalPlayer and not playerWhitelist[target.Name] then
+					local tchar = target.Character
+					if tchar then
+						local humanoid = tchar:FindFirstChildOfClass("Humanoid")
+						local rootPart = tchar:FindFirstChild("HumanoidRootPart")
+						if humanoid and rootPart and humanoid.Health > 0 then
+							pcall(function()
+								firetouchinterest(rightHand, rootPart, 1)
+								firetouchinterest(leftHand, rootPart, 1)
+								firetouchinterest(rightHand, rootPart, 0)
+								firetouchinterest(leftHand, rootPart, 0)
+							end)
+						end
+					end
+				end
+			end
+		end
+		task.wait(ATTACK_DELAY)
+	end
+end)
+
+local function find16PlayerServer()
+	local cursor = nil
+	repeat
+		local url = "https://games.roblox.com/v1/games/"..placeId.."/servers/Public?sortOrder=Desc&limit=100"
+		if cursor then
+			url = url.."&cursor="..cursor
+		end
+		local success, response = pcall(function()
+			return HttpService:JSONDecode(game:HttpGet(url))
+		end)
+		if success and response and response.data then
+			for _, server in ipairs(response.data) do
+				if server.playing == 16 and server.maxPlayers == 20 and server.id ~= game.JobId then
+					return server.id
+				end
+			end
+			cursor = response.nextPageCursor
+		else
+			break
+		end
+	until not cursor
+	return nil
+end
+
+local function hopToServer()
+	task.spawn(function()
+		while true do
+			local serverId = find16PlayerServer()
+			if serverId then
+				local success = pcall(function()
+					TeleportService:TeleportToPlaceInstance(placeId, serverId, LocalPlayer)
+				end)
+				if success then break end
+			end
+			task.wait(1)
+		end
+	end)
+end
+
+local function setupDiedListener(character)
+	local hum = character:FindFirstChildOfClass("Humanoid")
+	if hum then
+		hum.Died:Connect(hopToServer)
+	else
+		character.ChildAdded:Connect(function(child)
+			if child:IsA("Humanoid") then
+				child.Died:Connect(hopToServer)
+			end
+		end)
+	end
+end
+
+if LocalPlayer.Character then
+	setupDiedListener(LocalPlayer.Character)
+end
+
+LocalPlayer.CharacterAdded:Connect(setupDiedListener)
+
+task.spawn(function()
+	while true do
+		task.wait(AUTO_HOP_DELAY)
+		hopToServer()
+	end
+end)
+
+local function lockPosition(char)
+	local hrp = char:WaitForChild("HumanoidRootPart")
+	RunService.Heartbeat:Connect(function()
+		if hrp and hrp.Parent then
+			hrp.CFrame = CFrame.new(coords)
+		end
+	end)
+end
+
+if LocalPlayer.Character then
+	lockPosition(LocalPlayer.Character)
+end
+
+LocalPlayer.CharacterAdded:Connect(lockPosition)
+
+task.spawn(function()
+	local saveFile = "kill_tracker_" .. LocalPlayer.Name .. ".txt"
+	local totalKills = 0
+	local sessionKills = 0
+	local hopTimer = AUTO_HOP_DELAY
+	local isDragging = false
+	local dragOffset = Vector2.new(0, 0)
+
+	if isfile(saveFile) then
+		totalKills = tonumber(readfile(saveFile)) or 0
+	end
+
+	local function getLeaderboardKills()
+		local leaderstats = LocalPlayer:FindFirstChild("leaderstats")
+		if leaderstats then
+			for _, stat in ipairs(leaderstats:GetChildren()) do
+				local n = stat.Name:lower()
+				if n:find("kill") or n:find("kos") or n:find("ko") or n:find("elim") then
+					local val = tonumber(stat.Value)
+					if val then return val end
+				end
+			end
+		end
+		return 0
+	end
+
+	local screenGui = Instance.new("ScreenGui")
+	screenGui.Name = "KillTrackerGUI"
+	screenGui.ResetOnSpawn = false
+	screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	screenGui.Parent = LocalPlayer.PlayerGui
+
+	local frame = Instance.new("Frame")
+	frame.Size = UDim2.new(0, 220, 0, 130)
+	frame.Position = UDim2.new(0, 20, 0, 20)
+	frame.BackgroundColor3 = Color3.fromRGB(10, 10, 15)
+	frame.BackgroundTransparency = 0.1
+	frame.BorderSizePixel = 0
+	frame.Parent = screenGui
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 14)
+	corner.Parent = frame
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(220, 50, 50)
+	stroke.Thickness = 2
+	stroke.Transparency = 0.3
+	stroke.Parent = frame
+
+	local titleLabel = Instance.new("TextLabel")
+	titleLabel.Size = UDim2.new(1, 0, 0, 28)
+	titleLabel.Position = UDim2.new(0, 0, 0, 0)
+	titleLabel.BackgroundColor3 = Color3.fromRGB(220, 40, 40)
+	titleLabel.BackgroundTransparency = 0.2
+	titleLabel.BorderSizePixel = 0
+	titleLabel.Text = "⚔  KILL TRACKER"
+	titleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+	titleLabel.TextSize = 13
+	titleLabel.Font = Enum.Font.GothamBold
+	titleLabel.Parent = frame
+
+	local titleCorner = Instance.new("UICorner")
+	titleCorner.CornerRadius = UDim.new(0, 14)
+	titleCorner.Parent = titleLabel
+
+	local sessionLabel = Instance.new("TextLabel")
+	sessionLabel.Size = UDim2.new(1, -16, 0, 26)
+	sessionLabel.Position = UDim2.new(0, 8, 0, 32)
+	sessionLabel.BackgroundTransparency = 1
+	sessionLabel.Text = "Сессия: 0 килов"
+	sessionLabel.TextColor3 = Color3.fromRGB(255, 100, 100)
+	sessionLabel.TextSize = 14
+	sessionLabel.Font = Enum.Font.GothamBold
+	sessionLabel.TextXAlignment = Enum.TextXAlignment.Left
+	sessionLabel.Parent = frame
+
+	local totalLabel = Instance.new("TextLabel")
+	totalLabel.Size = UDim2.new(1, -16, 0, 26)
+	totalLabel.Position = UDim2.new(0, 8, 0, 58)
+	totalLabel.BackgroundTransparency = 1
+	totalLabel.Text = "Всего: 0 килов"
+	totalLabel.TextColor3 = Color3.fromRGB(255, 220, 80)
+	totalLabel.TextSize = 14
+	totalLabel.Font = Enum.Font.GothamBold
+	totalLabel.TextXAlignment = Enum.TextXAlignment.Left
+	totalLabel.Parent = frame
+
+	local timerLabel = Instance.new("TextLabel")
+	timerLabel.Size = UDim2.new(1, -16, 0, 26)
+	timerLabel.Position = UDim2.new(0, 8, 0, 86)
+	timerLabel.BackgroundTransparency = 1
+	timerLabel.Text = "⏱ Хоп через: 50с"
+	timerLabel.TextColor3 = Color3.fromRGB(100, 200, 255)
+	timerLabel.TextSize = 13
+	timerLabel.Font = Enum.Font.Gotham
+	timerLabel.TextXAlignment = Enum.TextXAlignment.Left
+	timerLabel.Parent = frame
+
+	local timerBar = Instance.new("Frame")
+	timerBar.Size = UDim2.new(1, -16, 0, 5)
+	timerBar.Position = UDim2.new(0, 8, 0, 118)
+	timerBar.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
+	timerBar.BorderSizePixel = 0
+	timerBar.Parent = frame
+
+	local timerBarCorner = Instance.new("UICorner")
+	timerBarCorner.CornerRadius = UDim.new(1, 0)
+	timerBarCorner.Parent = timerBar
+
+	local timerFill = Instance.new("Frame")
+	timerFill.Size = UDim2.new(1, 0, 1, 0)
+	timerFill.BackgroundColor3 = Color3.fromRGB(100, 200, 255)
+	timerFill.BorderSizePixel = 0
+	timerFill.Parent = timerBar
+
+	local timerFillCorner = Instance.new("UICorner")
+	timerFillCorner.CornerRadius = UDim.new(1, 0)
+	timerFillCorner.Parent = timerFill
+
+	titleLabel.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			isDragging = true
+			dragOffset = Vector2.new(input.Position.X - frame.AbsolutePosition.X, input.Position.Y - frame.AbsolutePosition.Y)
+		end
+	end)
+
+	titleLabel.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			isDragging = false
+		end
+	end)
+
+	game:GetService("UserInputService").InputChanged:Connect(function(input)
+		if isDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			local s = screenGui.AbsoluteSize
+			local x = math.clamp(input.Position.X - dragOffset.X, 0, s.X - frame.AbsoluteSize.X)
+			local y = math.clamp(input.Position.Y - dragOffset.Y, 0, s.Y - frame.AbsoluteSize.Y)
+			frame.Position = UDim2.new(0, x, 0, y)
+		end
+	end)
+
+	task.wait(3)
+	local lastKills = getLeaderboardKills()
+
+	while true do
+		task.wait(1)
+		hopTimer = hopTimer - 1
+		if hopTimer <= 0 then hopTimer = AUTO_HOP_DELAY end
+
+		local cur = getLeaderboardKills()
+		if cur > lastKills then
+			local gained = cur - lastKills
+			sessionKills = sessionKills + gained
+			totalKills = totalKills + gained
+			lastKills = cur
+			writefile(saveFile, tostring(totalKills))
+		end
+
+		sessionLabel.Text = string.format("Сессия: %d килов", sessionKills)
+		totalLabel.Text = string.format("Всего:   %d килов", totalKills)
+		timerLabel.Text = string.format("⏱ Хоп через: %dс", math.max(0, hopTimer))
+		local ratio = math.clamp(hopTimer / AUTO_HOP_DELAY, 0, 1)
+		timerFill.Size = UDim2.new(ratio, 0, 1, 0)
+		timerFill.BackgroundColor3 = ratio > 0.5 and Color3.fromRGB(100, 200, 255) or Color3.fromRGB(255, 100, 80)
+	end
+end)
